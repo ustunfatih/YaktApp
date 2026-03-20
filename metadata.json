@@ -1,0 +1,5 @@
+{
+  "name": "YaktApp",
+  "description": "Aracınızın yakıt tüketimini ve sürüş modlarını takip edin, analizler ve içgörüler alın.",
+  "requestFramePermissions": []
+}

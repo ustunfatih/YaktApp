@@ -1,0 +1,100 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: /users/{userId}
+    // Document ID: {userId} (Firebase Auth UID)
+    // Fields:
+    //   - uid: string (required) - User's unique ID
+    //   - email: string (required) - User's email address
+    //   - displayName: string (optional) - User's display name
+    //   - tankCapacity: number (optional) - Fuel tank capacity in liters
+    //   - language: string (optional, enum: ['tr', 'en']) - Preferred language
+    //   - currency: string (optional) - Preferred currency symbol
+    //   - unit: string (optional, enum: ['L/100km', 'MPG']) - Consumption unit
+    //
+    // Collection: /users/{userId}/fuelRecords/{recordId}
+    // Document ID: {recordId} (Auto-generated)
+    // Fields:
+    //   - id: string (required) - Record's unique ID
+    //   - date: timestamp (required) - Date of the fuel purchase
+    //   - liters: number (required, positive) - Amount of fuel purchased in liters
+    //   - pricePerLiter: number (required, positive) - Price per liter
+    //   - totalCost: number (required, positive) - Total cost of the fuel purchase
+    //   - odometer: number (required, positive) - Odometer reading at the time of purchase
+    //   - isFullTank: bool (required) - Whether the tank was filled to the brim
+    //   - drivingMode: string (required, enum: ['Eco', 'Normal', 'Sport']) - Driving mode used
+    //   - notes: string (optional, max length 500) - Optional notes
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+    
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+    
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUserProfile(data) {
+      return hasRequiredFields(['uid', 'email']) &&
+             data.uid == request.auth.uid &&
+             isValidEmail(data.email) &&
+             (!('language' in data) || data.language in ['tr', 'en']) &&
+             (!('unit' in data) || data.unit in ['L/100km', 'MPG']) &&
+             (!('tankCapacity' in data) || (data.tankCapacity is number && data.tankCapacity > 0));
+    }
+
+    function isValidFuelRecord(data) {
+      return hasRequiredFields(['date', 'liters', 'pricePerLiter', 'odometer', 'drivingMode', 'isFullTank']) &&
+             data.liters is number && data.liters > 0 &&
+             data.pricePerLiter is number && data.pricePerLiter > 0 &&
+             data.odometer is number && data.odometer > 0 &&
+             data.drivingMode in ['Eco', 'Normal', 'Sport'] &&
+             data.isFullTank is bool &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500));
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      // User profile is private to the owner
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUserProfile(request.resource.data);
+      allow update: if isOwner(userId) && isValidUserProfile(request.resource.data);
+      
+      match /fuelRecords/{recordId} {
+        // Fuel records are private to the owner
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidFuelRecord(request.resource.data);
+        allow update: if isOwner(userId) && isValidFuelRecord(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+    }
+  }
+}
