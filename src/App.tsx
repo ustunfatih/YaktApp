@@ -86,7 +86,7 @@ const StatCard = ({ title, value, icon: Icon, color, unit }: { title: string; va
 
 // --- Main Views ---
 
-const Dashboard = ({ records, onDelete }: { records: FuelRecord[], onDelete: (id: string) => void }) => {
+const Dashboard = ({ records, onDelete, onEdit }: { records: FuelRecord[], onDelete: (id: string) => void, onEdit: (record: FuelRecord) => void }) => {
   const { t, language } = useTranslation();
   const { profile } = useAuth();
   const stats = useMemo(() => calculateStats(records), [records]);
@@ -182,12 +182,20 @@ const Dashboard = ({ records, onDelete }: { records: FuelRecord[], onDelete: (id
                     <p className="text-sm font-medium">{record.totalCost} {profile?.currency || "₺"}</p>
                     <p className="text-xs text-slate-400">{record.drivingMode}</p>
                   </div>
-                  <button 
-                    onClick={() => onDelete(record.id)}
-                    className="p-2 text-slate-300 hover:text-rose-500 opacity-0 group-hover:opacity-100 transition-all"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-all">
+                    <button
+                      onClick={() => onEdit(record)}
+                      className="p-2 text-slate-300 hover:text-blue-500"
+                    >
+                      <Edit2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => onDelete(record.id)}
+                      className="p-2 text-slate-300 hover:text-rose-500"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -204,19 +212,19 @@ const Dashboard = ({ records, onDelete }: { records: FuelRecord[], onDelete: (id
   );
 };
 
-const AddRecord = ({ onComplete, lastOdometer }: { onComplete: () => void, lastOdometer: number }) => {
+const AddRecord = ({ onComplete, lastOdometer, editRecord }: { onComplete: () => void, lastOdometer: number, editRecord?: FuelRecord }) => {
   const { t } = useTranslation();
   const { user } = useAuth();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
-    liters: '',
-    pricePerLiter: '',
-    odometer: '',
-    isFullTank: true,
-    drivingMode: 'Normal' as DrivingMode,
-    notes: '',
-    date: format(new Date(), "yyyy-MM-dd'T'HH:mm")
+    liters: editRecord?.liters.toString() || '',
+    pricePerLiter: editRecord?.pricePerLiter.toString() || '',
+    odometer: editRecord?.odometer.toString() || '',
+    isFullTank: editRecord?.isFullTank ?? true,
+    drivingMode: editRecord?.drivingMode || 'Normal' as DrivingMode,
+    notes: editRecord?.notes || '',
+    date: editRecord ? format(editRecord.date.toDate(), "yyyy-MM-dd'T'HH:mm") : format(new Date(), "yyyy-MM-dd'T'HH:mm")
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -227,7 +235,12 @@ const AddRecord = ({ onComplete, lastOdometer }: { onComplete: () => void, lastO
     const price = parseFloat(formData.pricePerLiter);
     const odometer = parseFloat(formData.odometer);
 
-    if (odometer <= lastOdometer) {
+    if (isNaN(liters) || isNaN(price) || isNaN(odometer)) {
+      setError(t('error'));
+      return;
+    }
+
+    if (!editRecord && odometer <= lastOdometer) {
       setError(t('odometerError'));
       return;
     }
@@ -236,7 +249,7 @@ const AddRecord = ({ onComplete, lastOdometer }: { onComplete: () => void, lastO
     setError(null);
 
     try {
-      await addDoc(collection(db, 'users', user.uid, 'fuelRecords'), {
+      const data = {
         liters,
         pricePerLiter: price,
         totalCost: liters * price,
@@ -245,7 +258,13 @@ const AddRecord = ({ onComplete, lastOdometer }: { onComplete: () => void, lastO
         drivingMode: formData.drivingMode,
         notes: formData.notes,
         date: Timestamp.fromDate(new Date(formData.date))
-      });
+      };
+
+      if (editRecord) {
+        await updateDoc(doc(db, 'users', user.uid, 'fuelRecords', editRecord.id), data);
+      } else {
+        await addDoc(collection(db, 'users', user.uid, 'fuelRecords'), data);
+      }
       onComplete();
     } catch (err) {
       console.error(err);
@@ -258,7 +277,7 @@ const AddRecord = ({ onComplete, lastOdometer }: { onComplete: () => void, lastO
   return (
     <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
       <Card className="max-w-2xl mx-auto">
-        <h3 className="text-xl font-bold mb-6">{t('addRecord')}</h3>
+        <h3 className="text-xl font-bold mb-6">{editRecord ? t('edit') : t('addRecord')}</h3>
         {error && (
           <div className="p-4 mb-6 bg-rose-50 border border-rose-100 text-rose-600 rounded-2xl text-sm font-medium">
             {error}
@@ -549,6 +568,88 @@ const Analysis = ({ records }: { records: FuelRecord[] }) => {
   );
 };
 
+const RecordsList = ({ records, onDelete, onEdit }: { records: FuelRecord[], onDelete: (id: string) => void, onEdit: (record: FuelRecord) => void }) => {
+  const { t, language } = useTranslation();
+  const { profile } = useAuth();
+  const [displayCount, setDisplayCount] = useState(20);
+
+  const visibleRecords = records.slice(0, displayCount);
+  const hasMore = displayCount < records.length;
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <div className="space-y-4">
+          {visibleRecords.map((record) => (
+            <div key={record.id} className="flex items-center justify-between p-4 rounded-xl hover:bg-slate-50 transition-colors group border-b border-slate-50 last:border-0">
+              <div className="flex items-center gap-4">
+                <div className={cn(
+                  "w-10 h-10 rounded-xl flex items-center justify-center",
+                  record.drivingMode === 'Eco' ? 'bg-emerald-100 text-emerald-600' :
+                  record.drivingMode === 'Sport' ? 'bg-rose-100 text-rose-600' : 'bg-blue-100 text-blue-600'
+                )}>
+                  <Fuel className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <p className="font-bold text-slate-900">{record.liters} L</p>
+                    <span className="text-xs px-2 py-0.5 bg-slate-100 text-slate-500 rounded-full font-medium">
+                      {record.drivingMode}
+                    </span>
+                  </div>
+                  <p className="text-sm text-slate-400">
+                    {format(record.date.toDate(), 'dd MMMM yyyy HH:mm', { locale: language === 'tr' ? tr : enUS })}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-6">
+                <div className="text-right hidden sm:block">
+                  <p className="font-bold text-slate-900">{record.totalCost.toLocaleString()} {profile?.currency || "₺"}</p>
+                  <p className="text-xs text-slate-400">{record.odometer.toLocaleString()} km</p>
+                </div>
+                <div className="flex gap-1">
+                  <button
+                    onClick={() => onEdit(record)}
+                    className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                  >
+                    <Edit2 className="w-5 h-5" />
+                  </button>
+                  <button
+                    onClick={() => onDelete(record.id)}
+                    className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                  >
+                    <Trash2 className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+
+          {hasMore && (
+            <button
+              onClick={() => setDisplayCount(prev => prev + 20)}
+              className="w-full py-3 text-sm font-bold text-blue-600 hover:bg-blue-50 rounded-xl transition-colors"
+            >
+              {t('loadMore')}
+            </button>
+          )}
+
+          {!hasMore && records.length > 0 && (
+            <p className="text-center py-4 text-sm text-slate-400">{t('noMoreRecords')}</p>
+          )}
+
+          {records.length === 0 && (
+            <div className="text-center py-12 text-slate-400">
+              <Info className="w-12 h-12 mx-auto mb-4 opacity-20" />
+              <p>{t('noRecords')}</p>
+            </div>
+          )}
+        </div>
+      </Card>
+    </div>
+  );
+};
+
 const SettingsView = () => {
   const { t, setLanguage, language } = useTranslation();
   const { profile, updateProfile, logout } = useAuth();
@@ -625,9 +726,15 @@ const SettingsView = () => {
 const MainApp = () => {
   const { t } = useTranslation();
   const { user, loading: authLoading, login } = useAuth();
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'add' | 'analysis' | 'settings'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'add' | 'analysis' | 'settings' | 'records'>('dashboard');
   const [records, setRecords] = useState<FuelRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [editingRecord, setEditingRecord] = useState<FuelRecord | undefined>(undefined);
+
+  const handleEdit = (record: FuelRecord) => {
+    setEditingRecord(record);
+    setActiveTab('add');
+  };
 
   const deleteRecord = async (id: string) => {
     if (!user) return;
@@ -702,13 +809,17 @@ const MainApp = () => {
         <nav className="space-y-2 flex-1">
           {[
             { id: 'dashboard', icon: LayoutDashboard, label: t('dashboard') },
+            { id: 'records', icon: Fuel, label: t('records') },
             { id: 'add', icon: PlusCircle, label: t('addRecord') },
             { id: 'analysis', icon: BarChart3, label: t('analysis') },
             { id: 'settings', icon: Settings, label: t('settings') },
           ].map((item) => (
             <button
               key={item.id}
-              onClick={() => setActiveTab(item.id as any)}
+              onClick={() => {
+                setActiveTab(item.id as any);
+                if (item.id !== 'add') setEditingRecord(undefined);
+              }}
               className={cn(
                 "w-full flex items-center gap-3 p-4 rounded-2xl font-bold transition-all",
                 activeTab === item.id 
@@ -735,13 +846,17 @@ const MainApp = () => {
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-100 px-6 py-4 flex justify-between items-center z-50">
         {[
           { id: 'dashboard', icon: LayoutDashboard },
+          { id: 'records', icon: Fuel },
           { id: 'add', icon: PlusCircle },
           { id: 'analysis', icon: BarChart3 },
           { id: 'settings', icon: Settings },
         ].map((item) => (
           <button
             key={item.id}
-            onClick={() => setActiveTab(item.id as any)}
+            onClick={() => {
+              setActiveTab(item.id as any);
+              if (item.id !== 'add') setEditingRecord(undefined);
+            }}
             className={cn(
               "p-3 rounded-2xl transition-all",
               activeTab === item.id ? "bg-blue-600 text-white shadow-lg shadow-blue-200" : "text-slate-400"
@@ -758,7 +873,8 @@ const MainApp = () => {
           <div>
             <h2 className="text-3xl font-black text-slate-900 mb-2">
               {activeTab === 'dashboard' ? t('dashboard') : 
-               activeTab === 'add' ? t('addRecord') : 
+               activeTab === 'records' ? t('records') :
+               activeTab === 'add' ? (editingRecord ? t('edit') : t('addRecord')) :
                activeTab === 'analysis' ? t('analysis') : t('settings')}
             </h2>
             <p className="text-slate-500">
@@ -784,9 +900,19 @@ const MainApp = () => {
             exit={{ opacity: 0, x: -10 }}
             transition={{ duration: 0.2 }}
           >
-            {activeTab === 'dashboard' && <Dashboard records={records} onDelete={deleteRecord} />}
-            {activeTab === 'add' && <AddRecord onComplete={() => setActiveTab('dashboard')} lastOdometer={records[0]?.odometer || 0} />}
+            {activeTab === 'dashboard' && <Dashboard records={records} onDelete={deleteRecord} onEdit={handleEdit} />}
+            {activeTab === 'add' && (
+              <AddRecord
+                onComplete={() => {
+                  setEditingRecord(undefined);
+                  setActiveTab('dashboard');
+                }}
+                lastOdometer={records[0]?.odometer || 0}
+                editRecord={editingRecord}
+              />
+            )}
             {activeTab === 'analysis' && <Analysis records={records} />}
+            {activeTab === 'records' && <RecordsList records={records} onDelete={deleteRecord} onEdit={handleEdit} />}
             {activeTab === 'settings' && <SettingsView />}
           </motion.div>
         </AnimatePresence>
