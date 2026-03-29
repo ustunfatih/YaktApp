@@ -1,10 +1,10 @@
 {
-  "projectId": "etf-report-488815",
-  "appId": "1:1053221059246:web:1c757c43fa4886739c4b3f",
-  "apiKey": "AIzaSyCMZLYf1c7naPScjqlWXIYdc_6_xgooeD0",
-  "authDomain": "etf-report-488815.firebaseapp.com",
+  "projectId": "yaktapp-b3410",
+  "appId": "1:1085718086991:web:e16dbe5d36331ee672313a",
+  "apiKey": "AIzaSyBNKykbxJyc9j6x5kXCXfMfldjsc8YHupw",
+  "authDomain": "yaktapp-b3410.firebaseapp.com",
   "firestoreDatabaseId": "ai-studio-a629f978-2f76-46ae-a8a9-56a18603acb6",
-  "storageBucket": "etf-report-488815.firebasestorage.app",
-  "messagingSenderId": "1053221059246",
+  "storageBucket": "yaktapp-b3410.firebasestorage.app",
+  "messagingSenderId": "1085718086991",
   "measurementId": ""
 }

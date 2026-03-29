@@ -8,6 +8,7 @@ export interface UserProfile {
   language?: 'tr' | 'en';
   currency?: string;
   unit?: 'L/100km' | 'MPG';
+  sheetUrl?: string;
 }
 
 export interface FuelRecord {
@@ -17,6 +18,7 @@ export interface FuelRecord {
   pricePerLiter: number;
   totalCost: number;
   odometer: number;
+  previousOdometer?: number;
   isFullTank: boolean;
   drivingMode: DrivingMode;
   notes?: string;
@@ -35,4 +37,12 @@ export interface ConsumptionStats {
     totalLiters: number;
     count: number;
   }>;
+  co2Emissions: number;
+  treesEquivalent: number;
+  predictedNextRefuel: Date | null;
+  predictedRefuelCost: number;
+  burnRateKmPerDay: number;
+  monthlyEfficiency: { month: string; avgConsumption: number; date: Date }[];
+  dayOfWeekStats: { day: number; avgPrice: number; count: number }[];
+  modeRoi: Record<DrivingMode, { savingsPerKm: number; totalSavings: number }>;
 }

@@ -14,9 +14,18 @@ import {
   Edit2,
   ChevronRight,
   Info,
-  Car
+  Car,
+  Camera,
+  Upload,
+  Loader2,
+  Leaf,
+  CalendarClock,
+  TrendingDown,
+  TreePine,
+  Receipt
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { GoogleGenAI, Type } from "@google/genai";
 import { 
   LineChart, 
   Line, 
@@ -35,7 +44,8 @@ import {
   RadarChart,
   PolarGrid,
   PolarAngleAxis,
-  PolarRadiusAxis
+  PolarRadiusAxis,
+  Brush
 } from 'recharts';
 import { 
   collection, 
@@ -71,14 +81,14 @@ const Card = ({ children, className }: { children: React.ReactNode; className?: 
 );
 
 const StatCard = ({ title, value, icon: Icon, color, unit }: { title: string; value: string | number; icon: any; color: string; unit?: string }) => (
-  <Card className="flex items-center gap-4">
-    <div className={cn("p-3 rounded-xl", color)}>
+  <Card className="flex items-center gap-4 p-4 overflow-hidden">
+    <div className={cn("p-3 rounded-xl shrink-0", color)}>
       <Icon className="w-6 h-6 text-white" />
     </div>
-    <div>
-      <p className="text-sm text-slate-500 font-medium">{title}</p>
-      <h3 className="text-2xl font-bold text-slate-900">
-        {value} <span className="text-sm font-normal text-slate-400">{unit}</span>
+    <div className="min-w-0 flex-1">
+      <p className="text-sm text-slate-500 font-medium truncate" title={title}>{title}</p>
+      <h3 className="text-xl font-bold text-slate-900 truncate font-mono" title={`${value} ${unit || ''}`}>
+        {value} <span className="text-sm font-normal text-slate-400 font-sans">{unit}</span>
       </h3>
     </div>
   </Card>
@@ -90,22 +100,69 @@ const Dashboard = ({ records, onDelete, onEdit }: { records: FuelRecord[], onDel
   const { t, language } = useTranslation();
   const { profile } = useAuth();
   const stats = useMemo(() => calculateStats(records), [records]);
+  const [timeRange, setTimeRange] = useState<'1m' | '3m' | '6m' | '1y' | 'ytd' | 'all'>('all');
 
   const chartData = useMemo(() => {
+    let startDate = new Date(0);
+    
+    if (timeRange !== 'all') {
+      startDate = new Date();
+      switch (timeRange) {
+        case '1m': startDate.setMonth(startDate.getMonth() - 1); break;
+        case '3m': startDate.setMonth(startDate.getMonth() - 3); break;
+        case '6m': startDate.setMonth(startDate.getMonth() - 6); break;
+        case '1y': startDate.setFullYear(startDate.getFullYear() - 1); break;
+        case 'ytd': startDate = new Date(startDate.getFullYear(), 0, 1); break;
+      }
+    }
+
     return [...records]
+      .filter(r => r.date.toDate() >= startDate)
       .sort((a, b) => a.date.seconds - b.date.seconds)
-      .slice(-10)
       .map(r => ({
         date: format(r.date.toDate(), 'dd MMM', { locale: language === 'tr' ? tr : enUS }),
         liters: r.liters,
         price: r.pricePerLiter,
         cost: r.totalCost
       }));
-  }, [records, language]);
+  }, [records, language, timeRange]);
+
+  const costPerKmData = useMemo(() => {
+    const sorted = [...records].sort((a, b) => a.date.seconds - b.date.seconds);
+    const allData = [];
+    
+    for (let i = 1; i < sorted.length; i++) {
+      const curr = sorted[i];
+      const prev = sorted[i - 1];
+      const distance = curr.odometer - prev.odometer;
+      
+      if (distance > 0) {
+        allData.push({
+          dateObj: curr.date.toDate(),
+          date: format(curr.date.toDate(), 'dd MMM', { locale: language === 'tr' ? tr : enUS }),
+          costPerKm: curr.totalCost / distance
+        });
+      }
+    }
+    
+    if (timeRange === 'all') return allData;
+
+    let startDate = new Date();
+    
+    switch (timeRange) {
+      case '1m': startDate.setMonth(startDate.getMonth() - 1); break;
+      case '3m': startDate.setMonth(startDate.getMonth() - 3); break;
+      case '6m': startDate.setMonth(startDate.getMonth() - 6); break;
+      case '1y': startDate.setFullYear(startDate.getFullYear() - 1); break;
+      case 'ytd': startDate = new Date(startDate.getFullYear(), 0, 1); break;
+    }
+    
+    return allData.filter(d => d.dateObj >= startDate);
+  }, [records, language, timeRange]);
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
         <StatCard 
           title={t('lastConsumption')} 
           value={stats.lastConsumption.toFixed(2)} 
@@ -122,14 +179,14 @@ const Dashboard = ({ records, onDelete, onEdit }: { records: FuelRecord[], onDel
         />
         <StatCard 
           title={t('totalCost')} 
-          value={stats.totalCost.toLocaleString()} 
+          value={stats.totalCost.toLocaleString(undefined, { maximumFractionDigits: 2 })} 
           unit={profile?.currency || "₺"}
           icon={Wallet} 
           color="bg-blue-500" 
         />
         <StatCard 
           title={t('totalDistance')} 
-          value={stats.totalDistance.toLocaleString()} 
+          value={stats.totalDistance.toLocaleString(undefined, { maximumFractionDigits: 2 })} 
           unit="km"
           icon={Gauge} 
           color="bg-indigo-500" 
@@ -141,30 +198,101 @@ const Dashboard = ({ records, onDelete, onEdit }: { records: FuelRecord[], onDel
           icon={TrendingUp} 
           color="bg-violet-500" 
         />
+        <StatCard 
+          title={t('co2Emissions')} 
+          value={stats.co2Emissions.toFixed(0)} 
+          unit="kg"
+          icon={Leaf} 
+          color="bg-teal-500" 
+        />
+        <StatCard 
+          title={t('predictedRefuel')} 
+          value={stats.predictedNextRefuel ? format(stats.predictedNextRefuel, 'dd MMM', { locale: language === 'tr' ? tr : enUS }) : '-'} 
+          unit={stats.predictedNextRefuel ? `~${stats.predictedRefuelCost.toFixed(0)} ${profile?.currency || "₺"}` : ''}
+          icon={CalendarClock} 
+          color="bg-orange-500" 
+        />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card className="lg:col-span-2">
-          <h3 className="text-lg font-bold mb-6">{t('consumptionTrend')}</h3>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+            <h3 className="text-lg font-bold">{t('consumptionTrend')}</h3>
+            <div className="flex bg-slate-100 p-1 rounded-xl overflow-x-auto hide-scrollbar">
+              {(['1m', '3m', '6m', '1y', 'ytd', 'all'] as const).map(range => (
+                <button
+                  key={range}
+                  onClick={() => setTimeRange(range)}
+                  className={cn(
+                    "px-3 py-1.5 text-sm font-medium rounded-lg whitespace-nowrap transition-all",
+                    timeRange === range 
+                      ? "bg-white text-slate-900 shadow-sm" 
+                      : "text-slate-500 hover:text-slate-700"
+                  )}
+                >
+                  {t(`range_${range}` as any)}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="h-[300px]">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chartData}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                 <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
-                <YAxis axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
+                <YAxis axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} tickFormatter={(val) => val.toFixed(2)} />
                 <Tooltip 
                   contentStyle={{borderRadius: '12px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)'}}
+                  formatter={(value: number) => [value.toFixed(2), t('liters')]}
                 />
                 <Line type="monotone" dataKey="liters" stroke="#10b981" strokeWidth={3} dot={{r: 4, fill: '#10b981'}} activeDot={{r: 6}} />
+                <Brush dataKey="date" height={30} stroke="#10b981" fill="#f8fafc" />
               </LineChart>
             </ResponsiveContainer>
           </div>
         </Card>
 
-        <Card>
-          <h3 className="text-lg font-bold mb-6">{t('lastRecords')}</h3>
-          <div className="space-y-4">
-            {records.slice(0, 5).map((record) => (
+        <Card className="lg:col-span-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+            <h3 className="text-lg font-bold">{t('costPerKm')} Trend ({profile?.currency || "₺"}/km)</h3>
+            <div className="flex bg-slate-100 p-1 rounded-xl overflow-x-auto hide-scrollbar">
+              {(['1m', '3m', '6m', '1y', 'ytd', 'all'] as const).map(range => (
+                <button
+                  key={range}
+                  onClick={() => setTimeRange(range)}
+                  className={cn(
+                    "px-3 py-1.5 text-sm font-medium rounded-lg whitespace-nowrap transition-all",
+                    timeRange === range 
+                      ? "bg-white text-slate-900 shadow-sm" 
+                      : "text-slate-500 hover:text-slate-700"
+                  )}
+                >
+                  {t(`range_${range}` as any)}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="h-[300px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={costPerKmData}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
+                <YAxis axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} tickFormatter={(val) => val.toFixed(2)} />
+                <Tooltip 
+                  contentStyle={{borderRadius: '12px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)'}}
+                  formatter={(value: number) => [value.toFixed(2), t('costPerKm')]}
+                />
+                <Line type="monotone" dataKey="costPerKm" stroke="#8b5cf6" strokeWidth={3} dot={{r: 4, fill: '#8b5cf6'}} activeDot={{r: 6}} />
+                <Brush dataKey="date" height={30} stroke="#8b5cf6" fill="#f8fafc" />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+
+        <Card className="lg:row-span-2 lg:col-start-3 lg:row-start-1 flex flex-col min-h-0">
+          <h3 className="text-lg font-bold mb-6 shrink-0">{t('lastRecords')}</h3>
+          <div className="space-y-4 flex-1 overflow-y-auto pr-2 hide-scrollbar min-h-0">
+            {records.slice(0, 10).map((record) => (
               <div key={record.id} className="flex items-center justify-between p-3 rounded-xl hover:bg-slate-50 transition-colors group">
                 <div className="flex items-center gap-3">
                   <div className={cn(
@@ -173,13 +301,13 @@ const Dashboard = ({ records, onDelete, onEdit }: { records: FuelRecord[], onDel
                     record.drivingMode === 'Sport' ? 'bg-rose-500' : 'bg-blue-500'
                   )} />
                   <div>
-                    <p className="text-sm font-bold">{record.liters} L</p>
+                    <p className="text-sm font-bold">{record.liters.toFixed(2)} L</p>
                     <p className="text-xs text-slate-400">{format(record.date.toDate(), 'dd.MM.yyyy')}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-4">
                   <div className="text-right">
-                    <p className="text-sm font-medium">{record.totalCost} {profile?.currency || "₺"}</p>
+                    <p className="text-sm font-medium">{record.totalCost.toFixed(2)} {profile?.currency || "₺"}</p>
                     <p className="text-xs text-slate-400">{record.drivingMode}</p>
                   </div>
                   <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-all">
@@ -216,16 +344,185 @@ const AddRecord = ({ onComplete, lastOdometer, editRecord }: { onComplete: () =>
   const { t } = useTranslation();
   const { user } = useAuth();
   const [loading, setLoading] = useState(false);
+  const [analyzingDashboard, setAnalyzingDashboard] = useState(false);
+  const [analyzingPump, setAnalyzingPump] = useState(false);
+  const [analyzingReceipt, setAnalyzingReceipt] = useState(false);
+  const [dashboardSuccess, setDashboardSuccess] = useState(false);
+  const [pumpSuccess, setPumpSuccess] = useState(false);
+  const [receiptSuccess, setReceiptSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
-    liters: editRecord?.liters.toString() || '',
-    pricePerLiter: editRecord?.pricePerLiter.toString() || '',
+    liters: editRecord?.liters.toFixed(2) || '',
+    pricePerLiter: editRecord?.pricePerLiter.toFixed(2) || '',
     odometer: editRecord?.odometer.toString() || '',
     isFullTank: editRecord?.isFullTank ?? true,
     drivingMode: editRecord?.drivingMode || 'Normal' as DrivingMode,
     notes: editRecord?.notes || '',
     date: editRecord ? format(editRecord.date.toDate(), "yyyy-MM-dd'T'HH:mm") : format(new Date(), "yyyy-MM-dd'T'HH:mm")
   });
+
+  const fileToBase64 = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.readAsDataURL(file);
+      reader.onload = () => {
+        const base64String = (reader.result as string).split(',')[1];
+        resolve(base64String);
+      };
+      reader.onerror = error => reject(error);
+    });
+  };
+
+  const handleDashboardPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setAnalyzingDashboard(true);
+    setDashboardSuccess(false);
+    setError(null);
+
+    try {
+      const base64Data = await fileToBase64(file);
+      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+      
+      const response = await ai.models.generateContent({
+        model: "gemini-3-flash-preview",
+        contents: {
+          parts: [
+            { inlineData: { data: base64Data, mimeType: file.type } },
+            { text: "Extract the current odometer reading from this car dashboard image. Return only the number." }
+          ]
+        },
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              odometer: { type: Type.NUMBER, description: "The odometer reading as a number." }
+            },
+            required: ["odometer"]
+          }
+        }
+      });
+
+      const result = JSON.parse(response.text || '{}');
+      if (result.odometer) {
+        setFormData(prev => ({ ...prev, odometer: result.odometer.toString() }));
+        setDashboardSuccess(true);
+        setTimeout(() => setDashboardSuccess(false), 3000);
+      }
+    } catch (err) {
+      console.error(err);
+      setError(t('analysisError'));
+    } finally {
+      setAnalyzingDashboard(false);
+    }
+  };
+
+  const handlePumpPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setAnalyzingPump(true);
+    setPumpSuccess(false);
+    setError(null);
+
+    try {
+      const base64Data = await fileToBase64(file);
+      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+      
+      const response = await ai.models.generateContent({
+        model: "gemini-3-flash-preview",
+        contents: {
+          parts: [
+            { inlineData: { data: base64Data, mimeType: file.type } },
+            { text: "Extract the total liters purchased and the total cost from this fuel pump display image." }
+          ]
+        },
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              liters: { type: Type.NUMBER, description: "Total liters purchased." },
+              totalCost: { type: Type.NUMBER, description: "Total cost of the fuel." }
+            },
+            required: ["liters", "totalCost"]
+          }
+        }
+      });
+
+      const result = JSON.parse(response.text || '{}');
+      if (result.liters && result.totalCost) {
+        const pricePerLiter = (result.totalCost / result.liters).toFixed(2);
+        setFormData(prev => ({ 
+          ...prev, 
+          liters: result.liters.toFixed(2),
+          pricePerLiter: pricePerLiter.toString()
+        }));
+        setPumpSuccess(true);
+        setTimeout(() => setPumpSuccess(false), 3000);
+      }
+    } catch (err) {
+      console.error(err);
+      setError(t('analysisError'));
+    } finally {
+      setAnalyzingPump(false);
+    }
+  };
+
+  const handleReceiptPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setAnalyzingReceipt(true);
+    setReceiptSuccess(false);
+    setError(null);
+
+    try {
+      const base64Data = await fileToBase64(file);
+      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+      
+      const response = await ai.models.generateContent({
+        model: "gemini-3-flash-preview",
+        contents: {
+          parts: [
+            { inlineData: { data: base64Data, mimeType: file.type } },
+            { text: "Extract the total liters purchased, the price per liter, and the total cost from this fuel receipt image." }
+          ]
+        },
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              liters: { type: Type.NUMBER, description: "Total liters purchased." },
+              pricePerLiter: { type: Type.NUMBER, description: "Price per liter." },
+              totalCost: { type: Type.NUMBER, description: "Total cost of the fuel." }
+            },
+            required: ["liters", "pricePerLiter", "totalCost"]
+          }
+        }
+      });
+
+      const result = JSON.parse(response.text || '{}');
+      if (result.liters && result.totalCost) {
+        const pricePerLiter = result.pricePerLiter || (result.totalCost / result.liters);
+        setFormData(prev => ({ 
+          ...prev, 
+          liters: result.liters.toFixed(2),
+          pricePerLiter: pricePerLiter.toFixed(2)
+        }));
+        setReceiptSuccess(true);
+        setTimeout(() => setReceiptSuccess(false), 3000);
+      }
+    } catch (err) {
+      console.error(err);
+      setError(t('analysisError'));
+    } finally {
+      setAnalyzingReceipt(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -278,6 +575,227 @@ const AddRecord = ({ onComplete, lastOdometer, editRecord }: { onComplete: () =>
     <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
       <Card className="max-w-2xl mx-auto">
         <h3 className="text-xl font-bold mb-6">{editRecord ? t('edit') : t('addRecord')}</h3>
+        
+        {!editRecord && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
+            <div className="relative group">
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleDashboardPhoto}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                disabled={analyzingDashboard}
+              />
+              <div className={cn(
+                "p-4 rounded-2xl border-2 border-dashed transition-all flex flex-col items-center justify-center gap-3 text-center relative overflow-hidden",
+                analyzingDashboard ? "bg-blue-50 border-blue-200" : 
+                dashboardSuccess ? "bg-emerald-50 border-emerald-200" :
+                "bg-slate-50 border-slate-200 group-hover:border-blue-300 group-hover:bg-blue-50/30"
+              )}>
+                <AnimatePresence mode="wait">
+                  {analyzingDashboard ? (
+                    <motion.div
+                      key="analyzing"
+                      initial={{ opacity: 0, scale: 0.8 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.8 }}
+                    >
+                      <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+                    </motion.div>
+                  ) : dashboardSuccess ? (
+                    <motion.div
+                      key="success"
+                      initial={{ opacity: 0, scale: 0.8 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.8 }}
+                    >
+                      <div className="w-8 h-8 bg-emerald-500 rounded-full flex items-center justify-center">
+                        <motion.svg 
+                          viewBox="0 0 24 24" 
+                          fill="none" 
+                          stroke="white" 
+                          strokeWidth="3" 
+                          strokeLinecap="round" 
+                          strokeLinejoin="round" 
+                          className="w-5 h-5"
+                          initial={{ pathLength: 0 }}
+                          animate={{ pathLength: 1 }}
+                          transition={{ duration: 0.5 }}
+                        >
+                          <polyline points="20 6 9 17 4 12" />
+                        </motion.svg>
+                      </div>
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="idle"
+                      initial={{ opacity: 0, scale: 0.8 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.8 }}
+                    >
+                      <Gauge className="w-8 h-8 text-slate-400 group-hover:text-blue-500" />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+                <div>
+                  <p className="text-sm font-bold text-slate-700">{t('dashboardPhoto')}</p>
+                  <p className={cn(
+                    "text-xs font-medium",
+                    dashboardSuccess ? "text-emerald-600" : "text-slate-400"
+                  )}>
+                    {analyzingDashboard ? t('analyzing') : dashboardSuccess ? t('analysisSuccess') : t('importPhoto')}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="relative group">
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handlePumpPhoto}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                disabled={analyzingPump}
+              />
+              <div className={cn(
+                "p-4 rounded-2xl border-2 border-dashed transition-all flex flex-col items-center justify-center gap-3 text-center relative overflow-hidden",
+                analyzingPump ? "bg-blue-50 border-blue-200" : 
+                pumpSuccess ? "bg-emerald-50 border-emerald-200" :
+                "bg-slate-50 border-slate-200 group-hover:border-blue-300 group-hover:bg-blue-50/30"
+              )}>
+                <AnimatePresence mode="wait">
+                  {analyzingPump ? (
+                    <motion.div
+                      key="analyzing"
+                      initial={{ opacity: 0, scale: 0.8 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.8 }}
+                    >
+                      <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+                    </motion.div>
+                  ) : pumpSuccess ? (
+                    <motion.div
+                      key="success"
+                      initial={{ opacity: 0, scale: 0.8 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.8 }}
+                    >
+                      <div className="w-8 h-8 bg-emerald-500 rounded-full flex items-center justify-center">
+                        <motion.svg 
+                          viewBox="0 0 24 24" 
+                          fill="none" 
+                          stroke="white" 
+                          strokeWidth="3" 
+                          strokeLinecap="round" 
+                          strokeLinejoin="round" 
+                          className="w-5 h-5"
+                          initial={{ pathLength: 0 }}
+                          animate={{ pathLength: 1 }}
+                          transition={{ duration: 0.5 }}
+                        >
+                          <polyline points="20 6 9 17 4 12" />
+                        </motion.svg>
+                      </div>
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="idle"
+                      initial={{ opacity: 0, scale: 0.8 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.8 }}
+                    >
+                      <Fuel className="w-8 h-8 text-slate-400 group-hover:text-blue-500" />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+                <div>
+                  <p className="text-sm font-bold text-slate-700">{t('pumpPhoto')}</p>
+                  <p className={cn(
+                    "text-xs font-medium",
+                    pumpSuccess ? "text-emerald-600" : "text-slate-400"
+                  )}>
+                    {analyzingPump ? t('analyzing') : pumpSuccess ? t('analysisSuccess') : t('importPhoto')}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="relative group">
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleReceiptPhoto}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                disabled={analyzingReceipt}
+              />
+              <div className={cn(
+                "p-4 rounded-2xl border-2 border-dashed transition-all flex flex-col items-center justify-center gap-3 text-center relative overflow-hidden",
+                analyzingReceipt ? "bg-blue-50 border-blue-200" : 
+                receiptSuccess ? "bg-emerald-50 border-emerald-200" :
+                "bg-slate-50 border-slate-200 group-hover:border-blue-300 group-hover:bg-blue-50/30"
+              )}>
+                <AnimatePresence mode="wait">
+                  {analyzingReceipt ? (
+                    <motion.div
+                      key="analyzing"
+                      initial={{ opacity: 0, scale: 0.8 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.8 }}
+                    >
+                      <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+                    </motion.div>
+                  ) : receiptSuccess ? (
+                    <motion.div
+                      key="success"
+                      initial={{ opacity: 0, scale: 0.8 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.8 }}
+                    >
+                      <div className="w-8 h-8 bg-emerald-500 rounded-full flex items-center justify-center">
+                        <motion.svg 
+                          viewBox="0 0 24 24" 
+                          fill="none" 
+                          stroke="white" 
+                          strokeWidth="3" 
+                          strokeLinecap="round" 
+                          strokeLinejoin="round" 
+                          className="w-5 h-5"
+                          initial={{ pathLength: 0 }}
+                          animate={{ pathLength: 1 }}
+                          transition={{ duration: 0.5 }}
+                        >
+                          <polyline points="20 6 9 17 4 12" />
+                        </motion.svg>
+                      </div>
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="idle"
+                      initial={{ opacity: 0, scale: 0.8 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.8 }}
+                    >
+                      <Receipt className="w-8 h-8 text-slate-400 group-hover:text-blue-500" />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+                <div>
+                  <p className="text-sm font-bold text-slate-700">{t('receiptPhoto')}</p>
+                  <p className={cn(
+                    "text-xs font-medium",
+                    receiptSuccess ? "text-emerald-600" : "text-slate-400"
+                  )}>
+                    {analyzingReceipt ? t('analyzing') : receiptSuccess ? t('analysisSuccess') : t('importPhoto')}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {error && (
           <div className="p-4 mb-6 bg-rose-50 border border-rose-100 text-rose-600 rounded-2xl text-sm font-medium">
             {error}
@@ -353,15 +871,34 @@ const AddRecord = ({ onComplete, lastOdometer, editRecord }: { onComplete: () =>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 p-3 bg-slate-50 rounded-xl">
-            <input 
-              type="checkbox" 
-              id="fullTank"
-              className="w-5 h-5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-              checked={formData.isFullTank}
-              onChange={e => setFormData({...formData, isFullTank: e.target.checked})}
-            />
-            <label htmlFor="fullTank" className="text-sm font-medium text-slate-700">{t('fullTank')}</label>
+          <div className="flex items-center justify-between p-4 bg-slate-50 rounded-2xl border border-slate-100">
+            <div className="flex items-center gap-3">
+              <div className={cn(
+                "p-2 rounded-lg",
+                formData.isFullTank ? "bg-blue-100 text-blue-600" : "bg-slate-200 text-slate-500"
+              )}>
+                <Fuel className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-sm font-bold text-slate-900">{t('fullTank')}</p>
+                <p className="text-xs text-slate-500">{t('fullTankDesc')}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFormData({...formData, isFullTank: !formData.isFullTank})}
+              className={cn(
+                "relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none",
+                formData.isFullTank ? "bg-blue-600" : "bg-slate-300"
+              )}
+            >
+              <span
+                className={cn(
+                  "inline-block h-4 w-4 transform rounded-full bg-white transition-transform",
+                  formData.isFullTank ? "translate-x-6" : "translate-x-1"
+                )}
+              />
+            </button>
           </div>
 
           <div className="space-y-2">
@@ -396,7 +933,8 @@ const AddRecord = ({ onComplete, lastOdometer, editRecord }: { onComplete: () =>
 };
 
 const Analysis = ({ records }: { records: FuelRecord[] }) => {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
+  const { profile } = useAuth();
   const stats = useMemo(() => calculateStats(records), [records]);
 
   const modeData = useMemo(() => {
@@ -409,7 +947,7 @@ const Analysis = ({ records }: { records: FuelRecord[] }) => {
 
   const sportDiff = useMemo(() => {
     if (stats.modeStats.Eco.avgConsumption > 0 && stats.modeStats.Sport.avgConsumption > 0) {
-      return ((stats.modeStats.Sport.avgConsumption / stats.modeStats.Eco.avgConsumption - 1) * 100).toFixed(1);
+      return ((stats.modeStats.Sport.avgConsumption / stats.modeStats.Eco.avgConsumption - 1) * 100).toFixed(2);
     }
     return null;
   }, [stats]);
@@ -418,7 +956,7 @@ const Analysis = ({ records }: { records: FuelRecord[] }) => {
     if (stats.avgConsumption > 0 && stats.lastConsumption > 0) {
       const diff = ((stats.lastConsumption / stats.avgConsumption - 1) * 100);
       return {
-        percent: Math.abs(diff).toFixed(1),
+        percent: Math.abs(diff).toFixed(2),
         isBetter: diff < 0
       };
     }
@@ -433,6 +971,21 @@ const Analysis = ({ records }: { records: FuelRecord[] }) => {
     }));
   }, [stats, t]);
 
+  const monthlyData = useMemo(() => {
+    return stats.monthlyEfficiency.map(d => ({
+      name: format(d.date, 'MMM yy', { locale: language === 'tr' ? tr : enUS }),
+      consumption: d.avgConsumption
+    }));
+  }, [stats, language]);
+
+  const dayOfWeekData = useMemo(() => {
+    const days = t('daysOfWeek').split(',');
+    return stats.dayOfWeekStats.map(d => ({
+      name: days[d.day],
+      price: d.avgPrice
+    }));
+  }, [stats, t]);
+
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -443,8 +996,8 @@ const Analysis = ({ records }: { records: FuelRecord[] }) => {
               <BarChart data={modeData}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                 <XAxis dataKey="name" axisLine={false} tickLine={false} />
-                <YAxis axisLine={false} tickLine={false} />
-                <Tooltip cursor={{fill: 'transparent'}} />
+                <YAxis axisLine={false} tickLine={false} tickFormatter={(val) => val.toFixed(2)} />
+                <Tooltip cursor={{fill: 'transparent'}} formatter={(value: number) => [value.toFixed(2), t('consumption')]} />
                 <Bar dataKey="consumption" radius={[8, 8, 0, 0]}>
                   {modeData.map((entry, index) => (
                     <Cell key={`cell-${index}`} fill={entry.color} />
@@ -473,7 +1026,7 @@ const Analysis = ({ records }: { records: FuelRecord[] }) => {
                     <Cell key={`cell-${index}`} fill={entry.color} />
                   ))}
                 </Pie>
-                <Tooltip />
+                <Tooltip formatter={(value: number) => [value.toLocaleString(undefined, { maximumFractionDigits: 2 }), t('distance')]} />
                 <Legend verticalAlign="bottom" height={36}/>
               </PieChart>
             </ResponsiveContainer>
@@ -487,7 +1040,7 @@ const Analysis = ({ records }: { records: FuelRecord[] }) => {
               <RadarChart cx="50%" cy="50%" outerRadius="80%" data={modeData}>
                 <PolarGrid stroke="#f1f5f9" />
                 <PolarAngleAxis dataKey="name" />
-                <PolarRadiusAxis angle={30} domain={[0, 'auto']} />
+                <PolarRadiusAxis angle={30} domain={[0, 'auto']} tickFormatter={(val) => val.toFixed(2)} />
                 <Radar
                   name={t('avgConsumption')}
                   dataKey="consumption"
@@ -495,8 +1048,88 @@ const Analysis = ({ records }: { records: FuelRecord[] }) => {
                   fill="#3b82f6"
                   fillOpacity={0.6}
                 />
-                <Tooltip />
+                <Tooltip formatter={(value: number) => [value.toFixed(2), t('avgConsumption')]} />
               </RadarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+
+        <Card>
+          <h3 className="text-lg font-bold mb-6">{t('drivingModeRoi')}</h3>
+          <div className="space-y-4">
+            {(['Eco', 'Sport'] as DrivingMode[]).map(mode => {
+              const roi = stats.modeRoi[mode];
+              if (!roi) return null;
+              const isSavings = roi.totalSavings > 0;
+              return (
+                <div key={mode} className={cn(
+                  "flex gap-4 p-4 rounded-2xl border",
+                  isSavings ? "bg-emerald-50 border-emerald-100" : "bg-rose-50 border-rose-100"
+                )}>
+                  <div className={cn(
+                    "p-2 rounded-xl h-fit",
+                    isSavings ? "bg-emerald-500" : "bg-rose-500"
+                  )}>
+                    {isSavings ? <TrendingDown className="w-5 h-5 text-white" /> : <TrendingUp className="w-5 h-5 text-white" />}
+                  </div>
+                  <div>
+                    <p className={cn(
+                      "font-bold",
+                      isSavings ? "text-emerald-900" : "text-rose-900"
+                    )}>{t(mode.toLowerCase() as any)} - {isSavings ? t('savings') : t('losses')}</p>
+                    <p className={cn(
+                      "text-sm",
+                      isSavings ? "text-emerald-700" : "text-rose-700"
+                    )}>
+                      {Math.abs(roi.totalSavings).toFixed(2)} {profile?.currency || "₺"} {t('comparedToNormal')}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+            
+            <div className="flex gap-4 p-4 bg-teal-50 rounded-2xl border border-teal-100">
+              <div className="p-2 bg-teal-500 rounded-xl h-fit">
+                <TreePine className="w-5 h-5 text-white" />
+              </div>
+              <div>
+                <p className="font-bold text-teal-900">{t('co2Emissions')}</p>
+                <p className="text-sm text-teal-700">
+                  {stats.co2Emissions.toFixed(0)} kg CO2 = ~{stats.treesEquivalent.toFixed(1)} {t('treesEquivalent')}
+                </p>
+              </div>
+            </div>
+          </div>
+        </Card>
+
+        <Card>
+          <h3 className="text-lg font-bold mb-6">{t('monthlyEfficiency')} (L/100km)</h3>
+          <div className="h-[300px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={monthlyData}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
+                <YAxis axisLine={false} tickLine={false} tickFormatter={(val) => val.toFixed(2)} tick={{fill: '#64748b', fontSize: 12}} />
+                <Tooltip cursor={{fill: 'transparent'}} formatter={(value: number) => [value.toFixed(2), t('consumption')]} />
+                <Bar dataKey="consumption" fill="#10b981" radius={[8, 8, 0, 0]} />
+                <Brush dataKey="name" height={30} stroke="#10b981" fill="#f8fafc" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+
+        <Card>
+          <h3 className="text-lg font-bold mb-6">{t('dayOfWeek')} ({profile?.currency || "₺"}/L)</h3>
+          <div className="h-[300px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={dayOfWeekData}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
+                <YAxis axisLine={false} tickLine={false} tickFormatter={(val) => val.toFixed(2)} tick={{fill: '#64748b', fontSize: 12}} />
+                <Tooltip cursor={{fill: 'transparent'}} formatter={(value: number) => [value.toFixed(2), t('pricePerLiter')]} />
+                <Bar dataKey="price" fill="#8b5cf6" radius={[8, 8, 0, 0]} />
+                <Brush dataKey="name" height={30} stroke="#8b5cf6" fill="#f8fafc" />
+              </BarChart>
             </ResponsiveContainer>
           </div>
         </Card>
@@ -580,7 +1213,9 @@ const RecordsList = ({ records, onDelete, onEdit }: { records: FuelRecord[], onD
     <div className="space-y-4">
       <Card>
         <div className="space-y-4">
-          {visibleRecords.map((record) => (
+          {visibleRecords.map((record, index) => {
+            const previousRecord = records[index + 1];
+            return (
             <div key={record.id} className="flex items-center justify-between p-4 rounded-xl hover:bg-slate-50 transition-colors group border-b border-slate-50 last:border-0">
               <div className="flex items-center gap-4">
                 <div className={cn(
@@ -592,7 +1227,7 @@ const RecordsList = ({ records, onDelete, onEdit }: { records: FuelRecord[], onD
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <p className="font-bold text-slate-900">{record.liters} L</p>
+                    <p className="font-bold text-slate-900 font-mono">{record.liters.toFixed(2)} L</p>
                     <span className="text-xs px-2 py-0.5 bg-slate-100 text-slate-500 rounded-full font-medium">
                       {record.drivingMode}
                     </span>
@@ -604,8 +1239,13 @@ const RecordsList = ({ records, onDelete, onEdit }: { records: FuelRecord[], onD
               </div>
               <div className="flex items-center gap-6">
                 <div className="text-right hidden sm:block">
-                  <p className="font-bold text-slate-900">{record.totalCost.toLocaleString()} {profile?.currency || "₺"}</p>
-                  <p className="text-xs text-slate-400">{record.odometer.toLocaleString()} km</p>
+                  <p className="font-bold text-slate-900 font-mono">{record.totalCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {profile?.currency || "₺"}</p>
+                  <div className="text-xs text-slate-400 flex flex-col items-end font-mono">
+                    {previousRecord && (
+                      <span><span className="font-sans">{t('before')}:</span> {previousRecord.odometer.toLocaleString(undefined, { maximumFractionDigits: 2 })} km</span>
+                    )}
+                    <span><span className="font-sans">{t('after')}:</span> {record.odometer.toLocaleString(undefined, { maximumFractionDigits: 2 })} km</span>
+                  </div>
                 </div>
                 <div className="flex gap-1">
                   <button
@@ -623,7 +1263,7 @@ const RecordsList = ({ records, onDelete, onEdit }: { records: FuelRecord[], onD
                 </div>
               </div>
             </div>
-          ))}
+          )})}
 
           {hasMore && (
             <button
@@ -654,6 +1294,13 @@ const SettingsView = () => {
   const { t, setLanguage, language } = useTranslation();
   const { profile, updateProfile, logout } = useAuth();
   const [tankCapacity, setTankCapacity] = useState(profile?.tankCapacity?.toString() || '');
+  const [fontTheme, setFontTheme] = useState(localStorage.getItem('fontTheme') || 'theme-default');
+
+  const handleFontThemeChange = (theme: string) => {
+    setFontTheme(theme);
+    localStorage.setItem('fontTheme', theme);
+    document.documentElement.className = theme;
+  };
 
   const handleSave = async () => {
     await updateProfile({
@@ -695,10 +1342,46 @@ const SettingsView = () => {
             <label className="text-sm font-medium text-slate-600">{t('tankCapacity')}</label>
             <input 
               type="number" 
-              className="w-full p-3 rounded-xl border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none"
+              className="w-full p-3 rounded-xl border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none font-mono"
               value={tankCapacity}
               onChange={e => setTankCapacity(e.target.value)}
             />
+          </div>
+
+          <div className="space-y-2">
+            <label className="text-sm font-medium text-slate-600">{t('fontTheme')}</label>
+            <div className="flex flex-col gap-2">
+              <button 
+                onClick={() => handleFontThemeChange('theme-default')}
+                className={cn(
+                  "p-3 rounded-xl border transition-all text-left",
+                  fontTheme === 'theme-default' ? "bg-blue-50 border-blue-600 text-blue-900" : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                )}
+              >
+                <div className="font-bold" style={{fontFamily: '"Inter", sans-serif'}}>Technical</div>
+                <div className="text-xs text-slate-500 mt-1" style={{fontFamily: '"JetBrains Mono", monospace'}}>Text: Inter | Numbers: JetBrains Mono</div>
+              </button>
+              <button 
+                onClick={() => handleFontThemeChange('theme-modern')}
+                className={cn(
+                  "p-3 rounded-xl border transition-all text-left",
+                  fontTheme === 'theme-modern' ? "bg-blue-50 border-blue-600 text-blue-900" : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                )}
+              >
+                <div className="font-bold" style={{fontFamily: '"Plus Jakarta Sans", sans-serif'}}>Modern</div>
+                <div className="text-xs text-slate-500 mt-1" style={{fontFamily: '"Space Grotesk", sans-serif'}}>Text: Plus Jakarta Sans | Numbers: Space Grotesk</div>
+              </button>
+              <button 
+                onClick={() => handleFontThemeChange('theme-professional')}
+                className={cn(
+                  "p-3 rounded-xl border transition-all text-left",
+                  fontTheme === 'theme-professional' ? "bg-blue-50 border-blue-600 text-blue-900" : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                )}
+              >
+                <div className="font-bold" style={{fontFamily: '"DM Sans", sans-serif'}}>Professional</div>
+                <div className="text-xs text-slate-500 mt-1" style={{fontFamily: '"IBM Plex Mono", monospace'}}>Text: DM Sans | Numbers: IBM Plex Mono</div>
+              </button>
+            </div>
           </div>
 
           <button 
@@ -750,6 +1433,9 @@ const MainApp = () => {
 
   useEffect(() => {
     if (!user) return;
+
+    const savedTheme = localStorage.getItem('fontTheme') || 'theme-default';
+    document.documentElement.className = savedTheme;
 
     const q = query(
       collection(db, 'users', user.uid, 'fuelRecords'),

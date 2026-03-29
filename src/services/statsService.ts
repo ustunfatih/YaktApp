@@ -1,4 +1,5 @@
 import { FuelRecord, ConsumptionStats, DrivingMode } from '../types';
+import { format } from 'date-fns';
 
 export const calculateStats = (records: FuelRecord[]): ConsumptionStats => {
   const sortedRecords = [...records].sort((a, b) => a.date.seconds - b.date.seconds);
@@ -19,6 +20,9 @@ export const calculateStats = (records: FuelRecord[]): ConsumptionStats => {
     Sport: { avgConsumption: 0, totalDistance: 0, totalLiters: 0, count: 0 }
   };
 
+  const monthlyData: Record<string, { liters: number; distance: number; date: Date }> = {};
+  const dayOfWeekData: Record<number, { totalPrice: number; count: number }> = {};
+
   if (sortedRecords.length < 2) {
     return {
       avgConsumption: 0,
@@ -27,7 +31,19 @@ export const calculateStats = (records: FuelRecord[]): ConsumptionStats => {
       totalLiters: sortedRecords.reduce((acc, r) => acc + r.liters, 0),
       totalDistance: 0,
       costPerKm: 0,
-      modeStats
+      modeStats,
+      co2Emissions: 0,
+      treesEquivalent: 0,
+      predictedNextRefuel: null,
+      predictedRefuelCost: 0,
+      burnRateKmPerDay: 0,
+      monthlyEfficiency: [],
+      dayOfWeekStats: [],
+      modeRoi: {
+        Eco: { savingsPerKm: 0, totalSavings: 0 },
+        Normal: { savingsPerKm: 0, totalSavings: 0 },
+        Sport: { savingsPerKm: 0, totalSavings: 0 }
+      }
     };
   }
 
@@ -46,13 +62,25 @@ export const calculateStats = (records: FuelRecord[]): ConsumptionStats => {
   for (let i = 1; i < sortedRecords.length; i++) {
     const prev = sortedRecords[i - 1];
     const curr = sortedRecords[i];
-    const distSinceLast = curr.odometer - prev.odometer;
+    const distSinceLast = curr.odometer - (curr.previousOdometer ?? prev.odometer);
     
     // Mode specific stats
-    const mode = curr.drivingMode;
-    modeStats[mode].totalDistance += distSinceLast;
-    modeStats[mode].totalLiters += curr.liters;
-    modeStats[mode].count += 1;
+    const mode = curr.drivingMode || 'Normal';
+    if (modeStats[mode]) {
+      modeStats[mode].totalDistance += distSinceLast;
+      modeStats[mode].totalLiters += curr.liters;
+      modeStats[mode].count += 1;
+    }
+
+    const monthKey = format(curr.date.toDate(), 'yyyy-MM');
+    if (!monthlyData[monthKey]) monthlyData[monthKey] = { liters: 0, distance: 0, date: curr.date.toDate() };
+    monthlyData[monthKey].liters += curr.liters;
+    monthlyData[monthKey].distance += distSinceLast;
+
+    const day = curr.date.toDate().getDay();
+    if (!dayOfWeekData[day]) dayOfWeekData[day] = { totalPrice: 0, count: 0 };
+    dayOfWeekData[day].totalPrice += curr.pricePerLiter;
+    dayOfWeekData[day].count += 1;
 
     accumulatedLiters += curr.liters;
 
@@ -89,6 +117,61 @@ export const calculateStats = (records: FuelRecord[]): ConsumptionStats => {
     }
   });
 
+  const co2Emissions = totalLiters * 2.31;
+  const treesEquivalent = co2Emissions / 21;
+
+  let predictedNextRefuel = null;
+  let predictedRefuelCost = 0;
+  let burnRateKmPerDay = 0;
+
+  const firstDate = sortedRecords[0].date.toDate().getTime();
+  const lastDate = sortedRecords[sortedRecords.length - 1].date.toDate().getTime();
+  const daysTotal = (lastDate - firstDate) / (1000 * 60 * 60 * 24);
+  
+  if (daysTotal > 0) {
+    burnRateKmPerDay = totalDistance / daysTotal;
+    const avgDaysBetween = daysTotal / (sortedRecords.length - 1);
+    predictedNextRefuel = new Date(lastDate + avgDaysBetween * 24 * 60 * 60 * 1000);
+    predictedRefuelCost = totalCost / sortedRecords.length;
+  }
+
+  const monthlyEfficiency = Object.entries(monthlyData)
+    .map(([key, data]) => ({
+      month: key,
+      sortKey: key,
+      avgConsumption: data.distance > 0 ? (data.liters / data.distance) * 100 : 0,
+      date: data.date
+    }))
+    .sort((a, b) => a.sortKey.localeCompare(b.sortKey))
+    .slice(-12);
+
+  const dayOfWeekStats = Object.entries(dayOfWeekData).map(([day, data]) => ({
+    day: parseInt(day),
+    avgPrice: data.totalPrice / data.count,
+    count: data.count
+  }));
+
+  const avgPricePerLiter = totalLiters > 0 ? totalCost / totalLiters : 0;
+  const normalConsumption = modeStats['Normal'].avgConsumption || avgConsumption;
+  const normalCostPerKm = (normalConsumption / 100) * avgPricePerLiter;
+
+  const modeRoi = {
+    Eco: { savingsPerKm: 0, totalSavings: 0 },
+    Normal: { savingsPerKm: 0, totalSavings: 0 },
+    Sport: { savingsPerKm: 0, totalSavings: 0 }
+  };
+
+  (['Eco', 'Normal', 'Sport'] as DrivingMode[]).forEach(m => {
+    const mode = m as DrivingMode;
+    const consumption = modeStats[mode].avgConsumption || avgConsumption;
+    const modeCostPerKm = (consumption / 100) * avgPricePerLiter;
+    const savingsPerKm = normalCostPerKm - modeCostPerKm;
+    modeRoi[mode] = {
+      savingsPerKm,
+      totalSavings: savingsPerKm * modeStats[mode].totalDistance
+    };
+  });
+
   return {
     avgConsumption,
     lastConsumption,
@@ -96,6 +179,14 @@ export const calculateStats = (records: FuelRecord[]): ConsumptionStats => {
     totalLiters,
     totalDistance,
     costPerKm,
-    modeStats
+    modeStats,
+    co2Emissions,
+    treesEquivalent,
+    predictedNextRefuel,
+    predictedRefuelCost,
+    burnRateKmPerDay,
+    monthlyEfficiency,
+    dayOfWeekStats,
+    modeRoi
   };
 };

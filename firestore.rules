@@ -71,8 +71,8 @@ service cloud.firestore {
     function isValidFuelRecord(data) {
       return hasRequiredFields(['date', 'liters', 'pricePerLiter', 'odometer', 'drivingMode', 'isFullTank']) &&
              data.liters is number && data.liters > 0 &&
-             data.pricePerLiter is number && data.pricePerLiter > 0 &&
-             data.odometer is number && data.odometer > 0 &&
+             data.pricePerLiter is number && data.pricePerLiter >= 0 &&
+             data.odometer is number && data.odometer >= 0 &&
              data.drivingMode in ['Eco', 'Normal', 'Sport'] &&
              data.isFullTank is bool &&
              (!('notes' in data) || (data.notes is string && data.notes.size() <= 500));

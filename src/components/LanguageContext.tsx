@@ -11,8 +11,8 @@ const LanguageContext = createContext<LanguageContextType | undefined>(undefined
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [language, setLanguageState] = useState<Language>(() => {
-    const saved = localStorage.getItem('app_language');
-    return (saved as Language) || 'tr';
+    const saved = localStorage.getItem('app_language') as Language;
+    return translations[saved] ? saved : 'tr';
   });
 
   const setLanguage = (lang: Language) => {
